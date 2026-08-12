@@ -3,6 +3,91 @@ const GAMEHUB_API = 'https://landscape-api.vgabc.com'
 const SECRET_KEY = 'all-egg-shell-y7ZatUDk'
 
 // ============================================================
+// PC ENGINE PLUGIN (GameHub 6.1.0+)
+// 6.1.0 moved the entire PC emulation engine out of the APK into a downloadable,
+// hash-verified ComboLite plugin loaded by DexClassLoader into a :pcengine
+// process. The host asks a server which engine to install and installs whatever
+// it is told — so on an unpatched build XiaoJi decides that, remotely, forever.
+// Patched BannerHub builds redirect the manifest request here (see
+// PcEnginePluginManifestRedirectPatch in bannerhub-revanced) and we answer with
+// OUR OWN copy of the plugin, re-signed with the v6 keystore so its signing cert
+// matches the host and ComboLite loads it natively.
+//
+// The artifact is a GitHub release asset, never committed to git (same hosting
+// model as the .tzst component blobs). Signed once; served indefinitely.
+//   release: pcengine-plugin-610   cert: 10895a31…894ce0ba (v6 host cert)
+// XiaoJi's own build, for reference, is md5 0ab09364… — so if a device ends up
+// with THAT md5, the redirect did not take effect.
+const PCENGINE_PLUGIN = {
+  // update_type MUST be 'plugin'. The client maps this string to an enum
+  // (App / Plugin / Unknown) and branches on the ordinal; 'app' would select the
+  // APP-update path and anything else falls through to Unknown, which bails out
+  // without installing. The serializer's default is '' — i.e. sending nothing
+  // here silently means "no plugin update".
+  updateType: 'plugin',
+  // pluginName and schemaVersion are EQUALITY-CHECKED by the client after the
+  // enum branch and it bails on any mismatch. These are not cosmetic.
+  pluginName: 'pcengine',
+  schemaVersion: '1', // a STRING on the wire, not a number
+  // plugin_version is the numeric version CODE as a string, NOT the versionName.
+  // The client runs Kotlin toLongOrNull() on it (xy5.smali:14181, at :cond_1b
+  // after the name/schema checks) and a null result is rejected outright with
+  //   服务端插件版本号不合法: <value>   ("server plugin version number is invalid")
+  // logged as a kind:"Verification" failure and surfaced to the user as the
+  // generic toast "Failed to install the PC engine plugin." — with no hint that
+  // the manifest was at fault or that the version field was the problem.
+  // The plugin's versionName is "100-1", which is NOT parseable as a Long; its
+  // versionCode is 100. Send the code. Device-diagnosed 2026-07-30 from
+  // pc_engine_plugin_manager_journal.json (9 identical Verification failures).
+  pluginVersion: '100',
+  // Serving the CATALOG-PATCHED + SINGLE-STREAM plugin. 6.1.0 moved the component
+  // catalog into the plugin, which carries its own copy of the API host literals —
+  // so the host-app Redirect-catalog patch cannot reach it and every patched build
+  // was still pulling components from XiaoJi (device-proven: the on-device registry
+  // had 783 uxdl.mac520.com URLs and zero of ours). Since we re-sign and serve
+  // this artifact, we patched the plugin's own Online host (xjp/bp6 enum, cn +
+  // oversea fields) to point here. Beta/Test/dev hosts deliberately untouched.
+  //
+  // HTTP/1.1 FIX (imagefs "package invalid"): 6.1.0's plugin downloaded the imagefs
+  // firmware as a 3-part parallel range stream multiplexed over ONE HTTP/2
+  // connection, which both GitHub and R2 cut mid-transfer (~72-90%) so all 3 parts
+  // truncated → md5 mismatch → the host's "ImageFs package invalid, please retry."
+  // Bytecode-patching the plugin's downloader (wd0) was proven a dead end (every
+  // wd0 edit broke the component download entirely), so wd0 is left BYTE-IDENTICAL
+  // to genuine here. The durable fix is to force OkHttp to HTTP/1.1 so the 3 range
+  // requests open 3 SEPARATE connections (no h2 multiplex to stall): in the
+  // createOkHttpClient builder-clone (xjp/fq1, registered by o25:137) the protocols
+  // copy is replaced with singletonList(Protocol.HTTP_1_1).
+  //
+  // CORRECTED FIELD (this -h1b build): the previous -h1 build wrote the singleton
+  // Protocol list to the WRONG OkHttpClient$Builder field — `Builder.r`, which is
+  // connectionSpecs — so every plugin API request threw
+  //   ClassCastException: okhttp3.Protocol cannot be cast to okhttp3.ConnectionSpec
+  // and the whole download flow failed before it ever reached the imagefs. The
+  // protocols field is `Builder.s` (default source OkHttpClient.r = [h2,http/1.1];
+  // Builder.r's default source is OkHttpClient.q = the ConnectionSpec list). This
+  // build sets HTTP_1_1 on `Builder.s` and leaves `Builder.r` receiving the genuine
+  // OkHttpClient.q connectionSpecs — verified in the shipped dex. HTTP_1_1 =
+  // Protocol.d; the field types were confirmed against the Builder default <init>.
+  //
+  // The host literal carries the "/v6" marker inline so the plugin's requests
+  // land on our 6.x branch without needing a separate prefix patch inside the
+  // plugin; the fetch handler normalizes duplicate slashes and accepts a bare
+  // "/v6" so this works however the plugin joins base+path.
+  //
+  // ⚠️ versionCode/versionName are still 100 / "100-1": apktool cannot rebuild
+  // resources under PRoot (aapt2 exits 132/SIGILL), so the APK was repacked by
+  // swapping only the compiled dex into the original zip. That means an
+  // already-installed device will NOT see this as an update — plugin state has
+  // to be cleared to force a re-fetch. Do not bump pluginVersion above 100 here
+  // while the APK still declares 100.
+  apkUrl: 'https://github.com/The412Banner/bannerhub-api/releases/download/pcengine-plugin-610/pcengine-100-1-bannerhub-v6-h1e.apk',
+  md5: '98d13d31d78e385d48f70d344872e979',
+  sha256: '2571518170850af8688300b6a7b0feefc51af5bc6921f5042081d4a46241a01c',
+  fileSize: 23486287,
+}
+
+// ============================================================
 // CHAT MODERATION & ROUTING
 // Routes: POST /chat/send, POST /chat/report, GET /chat/rooms
 // Required CF Worker secrets: SUPABASE_URL, SUPABASE_SERVICE_KEY
@@ -598,10 +683,14 @@ async function handleVoiceRoster(request, url, env, corsHeaders) {
   if (request.method === 'POST') {
     let b
     try { b = await request.json() } catch (e) { return jsonRes({ error: 'invalid_json' }, 400, corsHeaders) }
-    const { room, self } = b || {}
+    const { room, self, name } = b || {}
     if (!VOICE_ID_RE.test(room || '') || !VOICE_ID_RE.test(self || '')) return jsonRes({ error: 'invalid_id' }, 400, corsHeaders)
-    await env.CHAT_IMAGES.put(`voice/${room}/_members/${self}`, String(Date.now()),
-      { httpMetadata: { contentType: 'text/plain' } })
+    // Body carries the member's chosen nickname (optional); GET reads it back so
+    // the mesh page can label peers. Older clients sent a bare timestamp — still
+    // valid (parsed defensively below).
+    const nm = (typeof name === 'string' ? name : '').slice(0, 40)
+    await env.CHAT_IMAGES.put(`voice/${room}/_members/${self}`, JSON.stringify({ t: Date.now(), name: nm }),
+      { httpMetadata: { contentType: 'application/json' } })
     return jsonRes({ ok: true }, 200, corsHeaders)
   }
   const room = url.searchParams.get('room') || ''
@@ -609,12 +698,79 @@ async function handleVoiceRoster(request, url, env, corsHeaders) {
   const listed = await env.CHAT_IMAGES.list({ prefix: `voice/${room}/_members/`, limit: 50 })
   const now = Date.now()
   const members = []
+  const names = {}
   for (const o of listed.objects) {
     if (o.uploaded && (now - o.uploaded.getTime()) > 15000) continue
     const id = o.key.split('/').pop()
-    if (id) members.push(id)
+    if (!id) continue
+    members.push(id)
+    // Body may be JSON {t,name} (current) or a bare timestamp (older clients).
+    try {
+      const obj = await env.CHAT_IMAGES.get(o.key)
+      if (obj) { const txt = await obj.text(); if (txt && txt[0] === '{') { const p = JSON.parse(txt); if (p && p.name) names[id] = p.name } }
+    } catch (e) {}
   }
-  return jsonRes({ ok: true, members }, 200, corsHeaders)
+  return jsonRes({ ok: true, members, names }, 200, corsHeaders)
+}
+
+// Nickname registry for in-game voice chat (BannerHub 3.7.5 / 5.3.5 base).
+// Backed by R2 (CHAT_IMAGES) under `nick/<normalized>` → clientId, so it's
+// strongly consistent (KV's ~60s negative cache could let two users claim the
+// same name in a race). Ownership is the device's stable client id, so a user
+// re-checking their own name sees it as available ("yours").
+const NICK_RE = /^[A-Za-z0-9 _-]{3,20}$/
+function normNick(s) {
+  return (typeof s === 'string' ? s : '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+// GET /voice/nick/check?name=&self= → { status: free | taken | yours | invalid }
+async function handleNickCheck(url, env, corsHeaders) {
+  const raw = url.searchParams.get('name') || ''
+  const self = url.searchParams.get('self') || ''
+  if (!NICK_RE.test(raw.trim()) || !VOICE_ID_RE.test(self)) return jsonRes({ status: 'invalid' }, 200, corsHeaders)
+  const key = `nick/${normNick(raw)}`
+  const obj = await env.CHAT_IMAGES.get(key)
+  if (!obj) return jsonRes({ status: 'free' }, 200, corsHeaders)
+  const owner = (await obj.text()).trim()
+  return jsonRes({ status: owner === self ? 'yours' : 'taken' }, 200, corsHeaders)
+}
+
+// POST /voice/nick/claim {name,self,force?} → { status: ok | yours | reclaimed | taken | invalid }
+// force=true rebinds a name to the requester even if another (e.g. orphaned)
+// client id owns it — the dashboard "Reclaim" path for "this is me, I lost my id".
+// Low-stakes (a friends-group nickname), so a deliberate force is acceptable.
+async function handleNickClaim(request, env, corsHeaders) {
+  let b
+  try { b = await request.json() } catch (e) { return jsonRes({ status: 'invalid' }, 200, corsHeaders) }
+  const { name, self, force } = b || {}
+  if (!NICK_RE.test((name || '').trim()) || !VOICE_ID_RE.test(self || '')) return jsonRes({ status: 'invalid' }, 200, corsHeaders)
+  const key = `nick/${normNick(name)}`
+  const obj = await env.CHAT_IMAGES.get(key)
+  if (obj) {
+    const owner = (await obj.text()).trim()
+    if (owner === self) return jsonRes({ status: 'yours' }, 200, corsHeaders)
+    if (!force) return jsonRes({ status: 'taken' }, 200, corsHeaders)
+    await env.CHAT_IMAGES.put(key, self, { httpMetadata: { contentType: 'text/plain' } })
+    return jsonRes({ status: 'reclaimed' }, 200, corsHeaders)
+  }
+  await env.CHAT_IMAGES.put(key, self, { httpMetadata: { contentType: 'text/plain' } })
+  return jsonRes({ status: 'ok' }, 200, corsHeaders)
+}
+
+// POST /voice/nick/release {name,self} → { status: released | not_yours | free | invalid }
+// Voluntarily free a name you own (before switching devices, etc.).
+async function handleNickRelease(request, env, corsHeaders) {
+  let b
+  try { b = await request.json() } catch (e) { return jsonRes({ status: 'invalid' }, 200, corsHeaders) }
+  const { name, self } = b || {}
+  if (!NICK_RE.test((name || '').trim()) || !VOICE_ID_RE.test(self || '')) return jsonRes({ status: 'invalid' }, 200, corsHeaders)
+  const key = `nick/${normNick(name)}`
+  const obj = await env.CHAT_IMAGES.get(key)
+  if (!obj) return jsonRes({ status: 'free' }, 200, corsHeaders)
+  const owner = (await obj.text()).trim()
+  if (owner !== self) return jsonRes({ status: 'not_yours' }, 200, corsHeaders)
+  await env.CHAT_IMAGES.delete(key)
+  return jsonRes({ status: 'released' }, 200, corsHeaders)
 }
 
 // /voice/log — multi-party WebRTC diagnostics. POST {room,self,msg} appends a
@@ -689,13 +845,14 @@ const VOICE_PAGE_HTML =
   'var q=new URLSearchParams(location.search);\n' +
   // self may be omitted (a shared invite link) — mint a random guest id so
   // anyone with a browser (PC, other emulator, no Steam) can join the mesh.
-  'var ROOM=q.get("room")||"",SELF=q.get("self")||("g"+Math.random().toString(36).slice(2,10)),PEER=q.get("peer")||"";\n' +
+  'var ROOM=q.get("room")||"",SELF=q.get("self")||("g"+Math.random().toString(36).slice(2,10)),PEER=q.get("peer")||"",NAME=(q.get("name")||"").slice(0,40);\n' +
   'var API=location.origin;\n' +
-  'var pcs={},localStream=null,dead=false,connected=false,ice=null,lastRoster="",sEl=document.getElementById("s");\n' +
+  'var pcs={},localStream=null,dead=false,connected=false,ice=null,lastRoster="",names={},sEl=document.getElementById("s");\n' +
+  'names[SELF]=NAME;\n' +
   'function jlog(m){try{if(window.BhVoice&&BhVoice.log)BhVoice.log(""+m);}catch(e){}}\n' +
   'function dlog(m){jlog(m);try{fetch(API+"/voice/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({room:ROOM,self:SELF,msg:""+m})}).catch(function(){});}catch(e){}}\n' +
   'function status(s,d){sEl.textContent=s+(d?(" — "+d):"");try{if(window.BhVoice&&BhVoice.state)BhVoice.state(s,d||"");}catch(e){}}\n' +
-  'function reportRoster(){try{if(window.BhVoice&&BhVoice.roster){var ids=[SELF];for(var k in pcs){if(pcs[k].connected)ids.push(k);}BhVoice.roster(ids.join(","));}}catch(e){}}\n' +
+  'function reportRoster(){try{var ids=[SELF];for(var k in pcs){if(pcs[k].connected)ids.push(k);}if(window.BhVoice&&BhVoice.roster)BhVoice.roster(ids.join(","));if(window.BhVoice&&BhVoice.rosterNames){var nm={};for(var i=0;i<ids.length;i++)nm[ids[i]]=names[ids[i]]||"";BhVoice.rosterNames(JSON.stringify(nm));}}catch(e){}}\n' +
   'function getIce(){return fetch(API+"/voice/turn").then(function(r){return r.json();}).then(function(j){return j.iceServers;}).catch(function(){return [{urls:["stun:stun.l.google.com:19302"]}];});}\n' +
   'function sendTo(to,o){return fetch(API+"/voice/signal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({room:ROOM,to:to,from:SELF,payload:JSON.stringify(o)})}).catch(function(){});}\n' +
   'function audioFor(id){var aid="a_"+id,a=document.getElementById(aid);if(!a){a=document.createElement("audio");a.id=aid;a.autoplay=true;document.body.appendChild(a);}return a;}\n' +
@@ -734,8 +891,8 @@ const VOICE_PAGE_HTML =
   ' fetch(API+"/voice/poll?room="+encodeURIComponent(ROOM)+"&self="+encodeURIComponent(SELF)).then(function(r){return r.json();}).then(function(j){\n' +
   '  if(j&&j.signals){for(var i=0;i<j.signals.length;i++){var s=j.signals[i],m;try{m=JSON.parse(s.payload);}catch(e){continue;}handleFrom(s.from,m);}}\n' +
   ' }).catch(function(){}).then(function(){if(!dead)setTimeout(poll,1200);});}\n' +
-  'function heartbeat(){if(dead)return;fetch(API+"/voice/roster",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({room:ROOM,self:SELF})}).catch(function(){}).then(function(){if(!dead)setTimeout(heartbeat,5000);});}\n' +
-  'function rosterPoll(){if(dead)return;fetch(API+"/voice/roster?room="+encodeURIComponent(ROOM)).then(function(r){return r.json();}).then(function(j){if(j&&j.members){var rs=j.members.join(",");if(rs!==lastRoster){lastRoster=rs;dlog("roster ["+rs+"]");}for(var i=0;i<j.members.length;i++){var id=j.members[i];if(id&&id!==SELF)ensurePc(id);}}}).catch(function(){}).then(function(){if(!dead)setTimeout(rosterPoll,2500);});}\n' +
+  'function heartbeat(){if(dead)return;fetch(API+"/voice/roster",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({room:ROOM,self:SELF,name:NAME})}).catch(function(){}).then(function(){if(!dead)setTimeout(heartbeat,5000);});}\n' +
+  'function rosterPoll(){if(dead)return;fetch(API+"/voice/roster?room="+encodeURIComponent(ROOM)).then(function(r){return r.json();}).then(function(j){if(j&&j.members){var nch=false;if(j.names){for(var nk in j.names){if(names[nk]!==j.names[nk]){names[nk]=j.names[nk];nch=true;}}}var rs=j.members.join(",");if(rs!==lastRoster){lastRoster=rs;dlog("roster ["+rs+"]");}for(var i=0;i<j.members.length;i++){var id=j.members[i];if(id&&id!==SELF)ensurePc(id);}if(nch)reportRoster();}}).catch(function(){}).then(function(){if(!dead)setTimeout(rosterPoll,2500);});}\n' +
   'function cleanup(){if(dead)return;dead=true;for(var k in pcs){try{pcs[k].pc.close();}catch(e){}}pcs={};try{if(localStream)localStream.getTracks().forEach(function(t){t.stop();});}catch(e){}}\n' +
   'window.bhHangup=function(){try{for(var k in pcs)sendTo(k,{t:"bye"});}catch(e){}status("ended","");cleanup();};\n' +
   'window.bhSetMuted=function(m){if(localStream)localStream.getAudioTracks().forEach(function(t){t.enabled=!m;});};\n' +
@@ -777,8 +934,30 @@ export default {
     // few endpoints that need a 6.0-only response variant (firmware 1.3.6,
     // future-only swaps). 5.x clients never carry the prefix and stay on the
     // default branch.
+    // Normalize duplicate slashes first. The 6.1.0 pcengine PLUGIN reaches us via
+    // a host literal that carries the "/v6" marker inline
+    // (bannerhub-api.the412banner.workers.dev/v6), because the plugin has its own
+    // catalog client and its own copy of the host — the host-app patches cannot
+    // reach it. Depending on how it joins base+path we can legitimately receive
+    // "/v6//simulator/..." or "/v6/simulator/...", so collapse runs of slashes
+    // rather than trying to predict which. Harmless for every other client.
+    if (url.pathname.includes('//')) url.pathname = url.pathname.replace(/\/{2,}/g, '/')
+
     let is60 = false
-    if (url.pathname.startsWith('/v6/')) {
+    let isPlugin = false // true ONLY for the 6.1.0 pcengine plugin (its host literal carries /v6p)
+    // Accept a bare "/v6" (no trailing slash) as well, for the same reason.
+    // "/v6p" is the 6.1.0 pcengine-plugin marker: it flips is60 AND isPlugin so the
+    // plugin can be routed to R2-hosted firmware without affecting v5 / v6-6.0.x.
+    // Note: "/v6p/…" does NOT match startsWith('/v6/'), so the two are disjoint.
+    if (url.pathname === '/v6p' || url.pathname === '/v6') {
+      is60 = true
+      isPlugin = url.pathname === '/v6p'
+      url.pathname = '/'
+    } else if (url.pathname.startsWith('/v6p/')) {
+      is60 = true
+      isPlugin = true
+      url.pathname = url.pathname.slice(4) // strip "/v6p", keep the leading slash
+    } else if (url.pathname.startsWith('/v6/')) {
       is60 = true
       url.pathname = url.pathname.slice(3) // keep the leading slash
     }
@@ -801,6 +980,58 @@ export default {
     const time = Math.floor(Date.now() / 1000).toString()
 
     try {
+      // ── PC engine plugin manifest (GameHub 6.1.0+) ─────────────────────────
+      // Answers the question "which PC engine should I install?" for patched
+      // 6.1.0 builds. See the PCENGINE_PLUGIN block at the top of this file for
+      // why this exists and why each field matters.
+      //
+      // Reply shape is the 8-field snake_case PcEnginePluginUpdateDataDto — NOT
+      // the client's 14-field camelCase PcEnginePluginVersion, which is its
+      // internal model. channel / rolloutPercent / forceUpdate /
+      // min-maxHostVersionCode are client-side defaults and cannot be set from
+      // here, so staged rollout is not available over this endpoint.
+      //
+      // The client rejects the payload unless md5 matches ^[a-f0-9]{32}$ and
+      // sha256 matches ^[a-f0-9]{64}$, and errors on an empty or non-JSON body.
+      //
+      // MUST stay above the generic fall-through proxy at the bottom of this
+      // handler: unallowlisted paths get forwarded to landscape-api.vgabc.com,
+      // which has never served this path. The patched client sends it with the
+      // /v6/ prefix, which is stripped above, so is60 is true here.
+      if (url.pathname === '/game/mobile/v1/plugin/latest') {
+        // ECHO plugin_name and schema_version back from the request.
+        //
+        // This is not cosmetic. After the client maps update_type to the
+        // App/Plugin/Unknown enum and takes the Plugin branch, it compares the
+        // RESPONSE's plugin_name and schema_version against THE VALUES IT JUST
+        // SENT (verified in the bytecode: the comparison target is the same
+        // register passed as the request argument) and bails out on mismatch —
+        // surfacing as "Failed to install the PC engine plugin." with no
+        // indication that the manifest was the problem.
+        //
+        // So hardcoding these only works if our guesses match the client's
+        // wire values exactly. Echoing makes the check pass by construction
+        // whatever the client sends, and falls back to our defaults when the
+        // params are absent (e.g. a manual curl).
+        const reqPluginName = url.searchParams.get('plugin_name')
+        const reqSchemaVersion = url.searchParams.get('schema_version')
+        return new Response(JSON.stringify({
+          code: 200,
+          msg: 'Success',
+          time,
+          data: {
+            update_type: PCENGINE_PLUGIN.updateType,
+            plugin_name: reqPluginName || PCENGINE_PLUGIN.pluginName,
+            plugin_version: PCENGINE_PLUGIN.pluginVersion,
+            schema_version: reqSchemaVersion || PCENGINE_PLUGIN.schemaVersion,
+            apk_url: PCENGINE_PLUGIN.apkUrl,
+            md5: PCENGINE_PLUGIN.md5,
+            sha256: PCENGINE_PLUGIN.sha256,
+            file_size: PCENGINE_PLUGIN.fileSize,
+          },
+        }), { headers: { 'Content-Type': 'application/json', ...corsHeaders } })
+      }
+
       // ── Chat routes ────────────────────────────────────────────────────────
       if (url.pathname === '/chat/send') {
         if (request.method !== 'POST') {
@@ -908,6 +1139,21 @@ export default {
       }
       if (url.pathname === '/voice/log') {
         return handleVoiceLog(request, url, env, corsHeaders)
+      }
+      if (url.pathname === '/voice/nick/check') {
+        return await handleNickCheck(url, env, corsHeaders)
+      }
+      if (url.pathname === '/voice/nick/claim') {
+        if (request.method !== 'POST') {
+          return jsonRes({ error: 'method_not_allowed' }, 405, corsHeaders)
+        }
+        return await handleNickClaim(request, env, corsHeaders)
+      }
+      if (url.pathname === '/voice/nick/release') {
+        if (request.method !== 'POST') {
+          return jsonRes({ error: 'method_not_allowed' }, 405, corsHeaders)
+        }
+        return await handleNickRelease(request, env, corsHeaders)
       }
 
       // steam/steamid/store: app sends SteamID64 after login → stored in KV
@@ -1105,16 +1351,36 @@ export default {
       // steam_client_0403 + vkd3d-2.12 and likely contributed to "task
       // install components failed" on Brawlhalla. Update this set when
       // upstream rotates a recommended component.
+      // Refreshed 2026-07-29 against upstream's current v6 catalog dump. Upstream's
+      // own set is exactly: base, dxvk-2.3.1-async, Fex_20260509, turnip_v26.1.0_R4,
+      // Turnip_v26.3.0-R1, vkd3d-3.0.1-Gamesir, vkd3d-proton-3.0.1 — it had rotated
+      // OFF vkd3d-2.12 and Turnip_v26.2.0_R3 (both dropped here) and ON the three
+      // newer drivers/VKD3D builds. Turnip_v26.3.0-R1 + vkd3d-3.0.1-Gamesir did not
+      // exist in our catalog until they were mirrored in as ids 1397/1398.
+      //
+      // The last 5 are BannerHub's own, NOT upstream's, and are deliberately kept:
+      // steam_client_0403 / vcredist2019 / SteamAgent2 were added by the 2026-05-12
+      // "task install components failed" fix (Brawlhalla, device-proven) and
+      // mono / mono-10.4.1 by the Round 7 field audit. Upstream no longer marks them
+      // because its own rotation moved on, but dropping them here would risk
+      // regressing those fixes — so this set is upstream's picks UNION ours.
+      //
+      // Dropping vkd3d-2.12 is safe even though getDefaultComponent still names it
+      // as the default VKD3D: the default bundle's DXVK (dxvk-1.10.3-async) has
+      // always been status=0 and installs fine, so the flag and the default bundle
+      // are independent.
       const UPSTREAM_STATUS1 = new Set([
         'base',
-        'steam_client_0403',
-        'vkd3d-2.12',
         'dxvk-2.3.1-async',
+        'Fex_20260509',
+        'turnip_v26.1.0_R4',
+        'Turnip_v26.3.0-R1',
+        'vkd3d-3.0.1-Gamesir',
+        'vkd3d-proton-3.0.1',
+        // BannerHub-specific, see comment above
+        'steam_client_0403',
         'vcredist2019',
         'SteamAgent2',
-        'Fex_20260509',
-        'Turnip_v26.2.0_R3',
-        'turnip_v26.1.0_R4',
         'mono',
         'mono-10.4.1',
       ])
@@ -1129,7 +1395,12 @@ export default {
       // serves our pre-existing v1.0.0 .yml entries via the raw passthrough.
       // Update entries here when upstream bumps a .yml file.
       const UPSTREAM_YML_OVERRIDES = new Map([
-        ['K-Lite', { file_md5: 'a408473ba1386cf39e15a7bb1b59827a', file_size: 392, file_name: 'K-Lite.yml', version: '1.0.6', version_code: 1143, download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/a408473ba1386cf39e15a7bb1b59827a.yml' }],
+        // K-Lite 1.0.6/vc1143 -> 1.0.8/vc1145 (2026-07-29): upstream moved the codec
+        // pack from build 1960 to 1982. Installer rehosted on our Components release
+        // (K-Lite_1982.exe), so the yml's url line differs from upstream's -> our own
+        // md5. Must stay in lockstep with the XML entry (id 253); this map WINS on
+        // /v6/, so a catalog-only bump would leave 6.0 clients pinned at 1.0.6.
+        ['K-Lite', { file_md5: '0d1145c0aa9a45de3e7688dc57fb01a7', file_size: 408, file_name: 'K-Lite.yml', version: '1.0.8', version_code: 1145, download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/0d1145c0aa9a45de3e7688dc57fb01a7.yml' }],
         ['VulkanRT', { file_md5: '9875d27394bd0395d71307f98f32075c', file_size: 547, file_name: 'VulkanRT.yml', version: '1.0.1', version_code: 1493, download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/9875d27394bd0395d71307f98f32075c.yml' }],
         ['XLiveRedist', { file_md5: 'fb698a45d3a6ec01337cde14c931a723', file_size: 409, file_name: 'XLiveRedist.yml', version: '1.0.1', version_code: 1593, download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/fb698a45d3a6ec01337cde14c931a723.yml' }],
         ['cjkfonts', { file_md5: 'a7907ac50b78a6de437e3eb6c1360037', file_size: 4013, file_name: 'cjkfonts.yml', version: '1.0.1', version_code: 1000, download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/a7907ac50b78a6de437e3eb6c1360037.yml' }],
@@ -1314,7 +1585,9 @@ export default {
               logo: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/45e60d211d35955bd045aabfded4e64b.png',
               upgrade_msg: '',
               blurb: '',
-              download_url: 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/imagefs_142.zst',
+              download_url: isPlugin
+                ? 'https://pub-6ce127a347574cd3a34fc64283ecbaca.r2.dev/imagefs_142.zst'
+                : 'https://github.com/The412Banner/bannerhub-api/releases/download/Components/imagefs_142.zst',
               file_md5: '6bcdc2568d26d6dbe90468fcdb4490ce',
               file_size: '173024718',
               file_name: 'imagefs.zst',

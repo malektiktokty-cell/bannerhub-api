@@ -1464,3 +1464,410 @@ Audited entire served catalog against `sp_winemu_unified_resources.xml` (upstrea
 **Deployed to Cloudflare** (manual REST PUT, from pushed main HEAD). ⚠️ Worker now has **6 bindings** (KV TOKEN_STORE + R2 CHAT_IMAGES + 4 secrets SUPABASE_URL/SUPABASE_SERVICE_KEY/TURN_API_TOKEN/TURN_KEY_ID) — declared KV+R2 explicitly + `keep_bindings:["secret_text"]` for all secrets; verified all 6 present post-deploy and `/voice/*` still 200. **Live instantly for existing 6.08 clients (no app update needed)** on next library refresh, provided Steam login succeeds.
 
 **NOT addressed here (separate issues in the same report):** "steam login failed" on refresh (Steam client session/token expiry — augmentation no-ops without a valid `steam_user_steamid`) and "6.08 overseas check error" (update/region version-check endpoint). Missing games like Dead As Disco / Fatal Fury show in GameNative (broad steamdb catalog) but not ours because augmentation only injects OWNED games from the public community profile.
+
+## 2026-07-03 — Add FEXCore 2607 stables (non-PPA + PPA) as components 1374/1375
+
+Added the two FEX-2607 stable builds (cut from the exact `FEX-2607` tag, commit `1cc4b93e`)
+as new type-1 components in `data/custom_components.json`:
+
+- **id 1374 `FEXCore-2607`** — non-PPA. `3249eae590696faba9e6be0ec367def3.tzst` (1,705,560 B).
+- **id 1375 `FEXCore-2607-PPA`** — PPA-flavor (mirrors official FEX-Emu Launchpad packaging).
+  `85eb267db66ba7dc246c78e44e692090.tzst` (2,353,762 B).
+
+Both converted from Winlator `.wcp` via `scripts/wcp2tzst.sh --type fex` (strips profile.json +
+system32/ nesting → bare `libarm64ecfex.dll` + `libwow64fex.dll`); `check_component_layout.sh`
+= OK on both. `.tzst` uploaded to the `Components` release; `npm run build` regenerated
+endpoints; reverted time-only churn (kept custom_components.json + box64_manifest + downloads +
+index + getAllComponentList + getComponentList). Component-only → Pages-only (no Worker deploy).
+
+## 2026-07-29 — Host the GameHub 6.1.0 PC-engine plugin (v6-signed + genuine) for BannerHub v6
+
+GameHub 6.1.0+ extracted the whole PC emulation runtime out of the APK into a downloadable,
+hash-verified plugin (`com.xiaoji.egggame.plugin.pcengine`, loaded via DexClassLoader into a
+`:pcengine` process). To keep BannerHub v6 pulling everything from us and cut the last tie to
+XiaoJi servers, the plugin is now hosted here.
+
+### New release `pcengine-plugin-610` (prerelease, assets uploaded, state=uploaded)
+
+| Asset | Purpose | size | sha256 | signing cert |
+|---|---|---|---|---|
+| `pcengine-100-1-bannerhub-v6.apk` | **SERVE THIS.** Genuine plugin re-signed with the BannerHub v6 keystore (`keystore/bannerhub.keystore`, cert `10895a31…894ce0ba`) so its cert equals the re-signed v6 host → loads natively (the 3 pcengine sig-bypass patches stay as a redundant seatbelt). | 22765391 | `ad27bbc22cc8ac241b712a68e30dee11fa87e5911e2b34b34b731364570049c6` | `10895a31…894ce0ba` |
+| `pcengine-100-1-genuine.apk` | Provenance / re-sign source — unmodified XiaoJi original. | 22761293 | `2457a32b7eed3cd36d28ce29294848eef7f1e27d767200f81e050d2b9f5670bc` | `f6dc8925…c9775` |
+
+Re-signed APK is byte-identical to genuine except the signing block (same 2 dex + same native
+libs libwinemu/libxserver/libvfs/libgpuinfo). Signed locally with
+`java -jar android-sdk/build-tools/35.0.0/lib/apksigner.jar sign --ks keystore/bannerhub.keystore
+--ks-pass pass:bannerhub --ks-key-alias bannerhub --v1/-v2/-v3 true --v4 false` (alignment
+preserved, no zipalign). Plugin declares versionName `100-1`, versionCode `100`, ABI `arm64-v8a`,
+SCHEMA_VERSION 1.
+
+Download URL (the manifest `downloadUrl` to use when wiring):
+`https://github.com/The412Banner/bannerhub-api/releases/download/pcengine-plugin-610/pcengine-100-1-bannerhub-v6.apk`
+
+### Model: sign once → serve forever
+
+We own the plugin manifest, so upstream can never push an update to our users. Re-sign only if we
+ever choose to adopt a new upstream plugin (rare, on our schedule).
+
+### STILL TODO (not wired — this session only staged the artifact)
+
+Nothing points the app here yet. Needs a **v6-gated `PcEnginePluginVersion` manifest** served by the
+Worker (JSON: versionName/versionCode/abi/channel/downloadUrl/forceUpdate/min-maxHostVersionCode/
+md5/sha256/schemaVersion/sizeBytes/rolloutPercent), reached via the `/v6/` prefix or a
+`customVersionUrl` override patch in the v6 build. Pin `100-1`, `forceUpdate=false`, wide host-version
+window, `sha256=ad27bbc2…`. No Worker/Pages change in this entry — release asset only.
+
+## 2026-07-29 — Rehost 7 upstream game-patch `.yml` components off XiaoJi's CDN (ids 1390-1396)
+
+Found by a full upstream-vs-ours catalog audit against a fresh device
+`sp_winemu_all_components12.xml` dump (377 upstream components vs our 307 XML + 290 custom):
+17 missing, 11 out of date, 1 payload swapped in place, 21 metadata drifts.
+
+First slice shipped here: the 7 per-game patch `.yml` install scripts upstream added that we served
+nowhere. Each yml is a 3-line `install_exe` recipe that pulls a small silent-installer `.exe` from
+`uxdl.mac520.com/ux-landscape/simulator_other/`.
+
+**Both halves are now on our `Components` release — yml AND the exe it fetches.** Leaving the exe on
+XiaoJi's CDN would have kept a live dependency on their infra (breaks the moment they rotate the
+path) and beaconed a user IP per install.
+
+| id | name | ver/vc | yml md5 (ours) | yml size | exe | patches |
+|---|---|---|---|---|---|---|
+| 1390 | witcher32   | 1.0.3/4 | `60dcda1b5c13bb635c4c435f4d67bc68` | 387 | 102,912 | The Witcher 3 DX11 fallback |
+| 1391 | dmc52       | 1.0.2/3 | `e6e26d8b9fd2afc8225ea14565cb3a65` | 364 | 102,912 | Devil May Cry 5 DX11 |
+| 1392 | bannerlord2 | 1.0.2/3 | `15f00ab7bbb362a5522f9fed788f0818` | 398 | 102,912 | Mount & Blade II Watchdog |
+| 1393 | sf62        | 1.0.2/3 | `73529fc5bca9da4ec968a998d02ae961` | 361 | 107,520 | Street Fighter 6 config.ini |
+| 1394 | tloul       | 1.0.4/5 | `392e52e4db8a762feb7d84d72cdad715` | 363 | 24,064 | The Last of Us Part I |
+| 1395 | tloull1     | 1.0.5/6 | `aa3f32b1fd43443e698e1b96ba563492` | 387 | 100,352 | The Last of Us Part II (multi-version) |
+| 1396 | wuchang     | 1.0.2/3 | `b7f157787aa5ae345edb36ddd72ad8e6` | 376 | 110,592 | WUCHANG resolution save |
+
+Exe bytes are byte-identical to upstream's (md5-verified against each yml's own `file_checksum`), so
+only the `url:` line inside each yml changed — the client's post-download integrity check on the exe
+still passes untouched.
+
+🔑 **Rewriting the url changed each yml's own md5**, so the catalog entries carry OUR md5 + size, not
+upstream's (e.g. witcher32 `60dcda1b…`/387, not `0fd1fbb6…`/366). Serving upstream's md5 against our
+rewritten yml would fail the client integrity check on the yml itself.
+
+`type: 6` (System Libraries) and `version`/`version_code` copied from upstream for fidelity — upstream
+marks all 7 `type=6, isDep=true, status=0, fileType=0`. Same shape as the existing `xaudio2.7`
+yml-based type-6 entry (id 1368).
+
+Catalog-only change ⇒ **Pages-only, NO Worker deploy** (no yml override map, no `UPSTREAM_STATUS1`
+entry, and the `/v6/` merge lets our entry win on name collision). Generated files kept to
+`components/{downloads,index,libraries_manifest}` + `simulator/v2/{getAllComponentList,getComponentList}`;
+the ~14 time-only churn files were reverted. Served catalog: 597 → 604 entries.
+
+### Not done yet (rest of the audit backlog)
+
+10 genuinely missing binaries (7 Turnips, `dxvk-v3.0-1-async`, `vkd3d-3.0.1-arm64ec`,
+`vkd3d-3.0.1-Gamesir`) — several are upstream repacks of drivers we already serve under our own
+names, so each needs a call, not a bulk import. 11 outdated (7 are metadata-only versionCode bumps
+with identical md5; real payload updates are `xact_x64`, `K-Lite`, `dxvk-3.0`). `id Software` swapped
+payload in place upstream (41 MB → 213 KB) — inspect before adopting. 21 metadata drifts, mostly
+`status`/`fileType` flips and `depInfo` changes on dependency components.
+
+## 2026-07-29 — Audit follow-up: the 11 "out of date" rows (8 bumped, 3 rejected with cause)
+
+Second slice of the upstream audit. Versions cross-checked against BOTH upstream dumps — the legacy
+`sp_winemu_all_components12.xml` and the current v6 `sp_winemu_unified_resources.xml` (454,434 b,
+783 `uxdl.mac520.com` URLs / 0 github = genuinely upstream). Both agree on every version/versionCode
+below, and all 11 components exist in the v6 catalog, so every row here is v6-relevant.
+
+### Bumped — 7 DXVK entries, metadata only (md5 IDENTICAL, no asset work)
+
+| id | name | was | now |
+|---|---|---|---|
+| 224 | dxvk-v2.5.2-1-async | 1.1.0/vc1952 | 1.1.1/vc1953 |
+| 225 | dxvk-v2.6-1-async | 1.1.0/vc1976 | 1.1.1/vc1977 |
+| 259 | dxvk-v2.4.1-async | 1.1.0/vc1073 | 1.1.1/vc1074 |
+| 280 | dxvk-v2.6.2-1-async | 1.1.0/vc1904 | 1.1.1/vc1905 |
+| 328 | dxvk-v1.11.0-async | 1.0.0/vc1 | 1.0.1/vc2 |
+| 329 | dxvk-v1.11.1-mali-fix | 1.0.0/vc1 | 1.0.1/vc2 |
+| 333 | dxvk-v2.7.1-1-async | 1.0.0/vc1 | 1.0.1/vc2 |
+
+🔑 **Worth doing precisely because we were serving a LOWER version_code than upstream.** A user who
+ran vanilla GameHub before switching has upstream's vc on disk; our lower number reads as a
+*downgrade*, which is the same gate that caused the proton10 `null wine` install failure (see the
+container-serving notes). Cost: clients holding one of these will see an update and re-download a
+byte-identical payload once (~7-10 MB each).
+
+Edited surgically in `data/sp_winemu_all_components12.xml` — each entry's `entry.version`,
+`entry.version_code` and the wrapper `version`, anchored per block with a count assertion. 8 lines
+changed, 8 lines added; no reformat. All 7 `download_url`s HEAD-checked 200 with exact
+`Content-Length` == catalog `file_size` (the build's "missing files" warnings for
+`dxvk-v1.11.0-async` / `-mali-fix` / `-v2.7.1-1-async` are the known `file_name`-vs-md5-named-asset
+false positive — the URLs the client actually uses are fine).
+
+### Bumped — K-Lite 1.0.6/vc1143 → 1.0.8/vc1145 (real payload update, id 253)
+
+Upstream moved the codec pack from build 1960 to 1982. **Installer rehosted**:
+`K-Lite_1982.exe` (40,782,662 b, md5 `DD0E786C…`, matches the yml's own `file_checksum`) now on our
+`Components` release, yml `url:` repointed at us → our own yml md5
+`0d1145c0aa9a45de3e7688dc57fb01a7` (408 b), uploaded md5-named (no clobber of the old
+`K-Lite.yml`, which stays immutable and unreferenced).
+
+⚠️ **This one needed a Worker deploy, not just Pages.** `UPSTREAM_YML_OVERRIDES` in
+`bannerhub-worker.js` hardcodes K-Lite at 1.0.6/vc1143 and **wins on `/v6/`** — a catalog-only bump
+would have left every 6.0 client pinned at 1.0.6 while 5.x moved to 1.0.8. Map row updated in
+lockstep with the XML entry.
+
+### Rejected — 3 rows that are NOT updates
+
+- **`xact_x64` (id 174) — upstream 1.0.1/vc132 NOT adopted.** Diffed both ymls: the *only* change is
+  the payload URL, repointed from Microsoft's official CDN (`download.microsoft.com/.../
+  directx_Jun2010_redist.exe`, which is what OURS already serves) to `uxdl.mac520.com`. Adopting it
+  would *add* a XiaoJi dependency we don't currently have — backwards. And bumping the vc with no
+  content change would force every user with it installed to re-run a ~95 MB DirectX redist
+  download for nothing. **Deliberate permanent drift** — expect the audit to keep flagging it.
+- **`dxvk-3.0` (id 448 upstream) — not ours to update.** Upstream's `dxvk-3.0` v1.0.0 md5
+  `575998bd…` (17,616,227 b) is their own packaging of DXVK 3.0; our `DXVK-3.0` (custom id 1370,
+  md5 `92ca7cd6…`, 17,564,124 b) is our own build of the same upstream release. The audit paired
+  them by lowercased name. Different artifacts, ours stays.
+- **`wuchang` (id 460) — false positive, already resolved.** The audit matched upstream's
+  `wuchang.yml` (type 6) to our `WUCHANG.tzst` (type 5) by lowercased name. Both legitimately
+  exist: upstream's `WUCHANG` type-5 entry is byte-identical to ours (1.0.0/vc1, md5 `f355b90b…`),
+  and the type-6 yml shipped earlier today as custom id 1396.
+
+### ⚠️ Discovered while deploying the K-Lite half: production was running `master`'s worker, not `main`'s
+
+Pre-deploy parity check (GET the live script, diff against git) caught it: the deployed worker was
+**byte-identical to `origin/master:bannerhub-worker.js` (89,069 b)** and 5 KB LARGER than
+`main`'s (84,128 b). The extra code is commit **`a39675c` "feat(voice): nickname registry + roster
+nicknames for 3.7.5 in-game voice"** — the `/voice/nick/{check,claim,release}` endpoints plus
+nickname-labelled roster entries, which exist **only on `master`** and nowhere in `main`'s history.
+
+**Deploying `main`'s worker as-is would have silently deleted live in-game-voice nickname
+endpoints.** Exactly the trap the "verify deployed==repo FIRST" step exists for.
+
+Resolved by adopting the deployed bytes as `main`'s worker baseline and re-applying the K-Lite map
+edit on top, so **git `main` now matches production exactly**. Verified the divergence was ONLY that
+feature (`a39675c` touched no other file, and the rest of the two workers are identical), so nothing
+from `main` is lost. Note this is worker *code*, not catalog data — it does not reintroduce master's
+conflicting component ids, and the "bannerhub-api = `main` only" rule for catalog work stands.
+
+## 2026-07-29 — Audit follow-up: the 21 "metadata drifts" are COSMETIC — none of those fields are served
+
+Third slice of the upstream audit, and the useful result is a negative one. The 21 rows split into
+`status` (8), `fileType` (3) and `depInfo` (13) differences — and **our build pipeline emits none of
+those three fields.**
+
+**Proof, not inference.** A generated 5.x catalog entry carries exactly 12 fields:
+`display_name, download_url, file_md5, file_name, file_size, id, is_ui, logo, name, type, version,
+version_code` — uniformly across all 604 entries. No `status`, no `fileType`, no `depInfo`. And after
+applying all 11 status/fileType edits below, `simulator/v2/{getAllComponentList,getComponentList}`
+differed **only in the regenerated `time` field** — byte-identical output otherwise, so those two
+files were reverted and are not in this commit.
+
+On `/v6/` the same fields are synthesized by the Worker regardless of the catalog:
+`bannerhub-worker.js:1127` does `e.status = UPSTREAM_STATUS1.has(e.name) ? 1 : 0` (overwrites status
+for EVERY component) and `reshapeFor60` forces `fileType = 4` unconditionally.
+
+### Applied anyway — 11 source-XML alignments (inert on the wire, kills recurring audit noise)
+
+`data/sp_winemu_all_components12.xml` only, matched to upstream's 5.x dump:
+`status 1→0` on **Box64-0.37-b1, Fex_20250910, turnip_v25.0.0_R1, Rock_Settings, Cyberpunk2077,
+sifu_Settings, VulkanRT**; `status 0→1` on **Fex-20260103, gecko, mono-10.4.1**; `fileType 4→0` on
+Box64-0.37-b1 + Fex_20250910 and `0→4` on turnip_v26.0.0_R1. 11 lines changed, 11 added.
+
+### Rejected — all 13 `depInfo` rows (adopting them would be a regression, twice over)
+
+`depInfo` is a component's embedded install recipe (obfuscated keys a–g = name/description/provider/
+license/license_url/dependencies/steps). What "drifted":
+- **`gecko`**: recipes are identical *apart from the payload host* — ours points at
+  `dl.winehq.org` (the original vendor), upstream's at `uxdl.mac520.com`. Same shape as the
+  `xact_x64` rejection: adopting would swap WineHQ for XiaoJi.
+- **`mono`, `mono-10.3.0`, `mono-10.4.1`, `physx`, `vcredist2010/2012/2019/2022`, `dotnet48`,
+  `dotnet452`, `d3dcompiler_47`, `VulkanRT`**: upstream's `depInfo` is **`null`** where ours is a
+  fully populated recipe pointing at our own rehosted MSIs. Adopting = deleting our recipes.
+- On the v6 dump `depInfo` is `null` for all 13 — v6 doesn't carry recipes in that cache at all.
+- And it is not served either way. **Permanent intentional divergence; the audit should stop
+  flagging depInfo host-only/null-upstream differences.**
+
+### ⏭️ The field that DOES matter is in the Worker, and it is stale
+
+`UPSTREAM_STATUS1` (11 names: base, steam_client_0403, vkd3d-2.12, dxvk-2.3.1-async, vcredist2019,
+SteamAgent2, Fex_20260509, Turnip_v26.2.0_R3, turnip_v26.1.0_R4, mono, mono-10.4.1) is what actually
+decides which component 6.0 marks "active/recommended" — the flag the install task uses to seed
+defaults for new containers. Upstream's current v6 set is 7 names: base, dxvk-2.3.1-async,
+Fex_20260509, turnip_v26.1.0_R4, **Turnip_v26.3.0-R1**, **vkd3d-3.0.1-Gamesir**,
+**vkd3d-proton-3.0.1** — i.e. upstream has since dropped `vkd3d-2.12` and `Turnip_v26.2.0_R3` and
+added three we don't currently mark. ⚠️ **Two of upstream's picks (`Turnip_v26.3.0-R1`,
+`vkd3d-3.0.1-Gamesir`) are names we do not serve at all** (both are in the audit's missing list), so
+this cannot be copied verbatim — it needs a decision about substituting our nearest equivalents
+(e.g. our `SMXZ Turnip v26.3.0-R1`). NOT changed here: it alters the default component every new
+container gets.
+
+## 2026-07-29 — Mirror upstream's 2 missing recommended components (ids 1397/1398) + refresh the v6 "recommended" set
+
+Follow-on from the metadata-drift finding: the field that actually decides what a new container
+defaults to on 6.0 is the Worker's `UPSTREAM_STATUS1`, and ours was months behind upstream's rotation.
+Upstream's current picks included two components we did not serve at all, so those were mirrored in
+first (user's call: rehost rather than substitute our nearest equivalents).
+
+### Mirrored from upstream, byte-for-byte
+
+| id | name | type | ver/vc | md5 | size | layout check |
+|---|---|---|---|---|---|---|
+| 1397 | `Turnip_v26.3.0-R1` | 2 (GPU driver) | 1.0.0/vc1 | `9f09fd304ad7c514af5e81818ff1d69a` | 2,499,929 | OK — bare `libvulkan_freedreno.so` |
+| 1398 | `vkd3d-3.0.1-Gamesir` | 4 (VKD3D) | 1.0.1/vc2 | `d3d3b4b51d56dbfe61864221865de168` | 4,274,656 | OK — `system32/` + `syswow64/` d3d12 |
+
+md5 AND size verified against upstream's catalog entry before upload; `check_component_layout.sh`
+printed OK for both. Kept upstream's exact names so the status set can reference them and the audit
+stops flagging them as missing. Assets uploaded md5-named. Served catalog 604 → 606.
+
+Note `Turnip_v26.3.0-R1-Oneui` (md5 `9f0fac7b…`, 2,500,073 b) is the sibling of 1397 and is still in
+the missing list — not mirrored here because upstream does not mark it recommended. Also note we
+already serve our own `SMXZ Turnip v26.3.0-R1` (ids 1380-1383), built from SMXZ's release rather than
+upstream's packaging — both now coexist, deliberately.
+
+### `UPSTREAM_STATUS1` refreshed (worker deploy)
+
+Upstream's current set is exactly: `base, dxvk-2.3.1-async, Fex_20260509, turnip_v26.1.0_R4,
+Turnip_v26.3.0-R1, vkd3d-3.0.1-Gamesir, vkd3d-proton-3.0.1`. Adopted in full — which **drops
+`vkd3d-2.12` and `Turnip_v26.2.0_R3`** (upstream rotated them off) and **adds the three newer
+builds**.
+
+⚠️ **Deliberate deviation from a verbatim mirror:** kept `steam_client_0403`, `vcredist2019`,
+`SteamAgent2` (added by the 2026-05-12 device-proven "task install components failed" / Brawlhalla
+fix) and `mono`, `mono-10.4.1` (Round 7 field audit). Upstream no longer marks these because its own
+rotation moved on, but dropping them risks regressing those fixes. So the set is **upstream's picks
+UNION BannerHub's own** — 12 names.
+
+Dropping `vkd3d-2.12` is safe despite `getDefaultComponent` still naming it the default VKD3D: that
+bundle's default DXVK (`dxvk-1.10.3-async`) has always been status=0 and installs fine, so the
+recommended flag and the default bundle are independent.
+
+⏸️ **NOT DEVICE-TESTED.** `Turnip_v26.3.0-R1` is now the recommended GPU driver for new 6.0
+containers and has never run on this hardware. Revert is a one-line worker change (drop it from the
+set + redeploy). Test a new container before trusting it.
+
+## 2026-07-29 — Final audit slice: the 8 remaining missing binaries mirrored (ids 1399-1406)
+
+Closes the audit's "missing" bucket. All 8 pulled from upstream's CDN, **md5 AND size verified against
+upstream's catalog entry before upload**, `check_component_layout.sh` OK on every one, uploaded
+md5-named, kept under upstream's exact names so the audit stops flagging them. Served catalog
+606 → 614.
+
+| id | name | type | upstream asset name (what it actually is) | md5 | size |
+|---|---|---|---|---|---|
+| 1399 | `Turnip-v2.6` | 2 | `Turnip-v2.6.tzst` — Vauzi v2.6 lineage | `d7719614…` | 3,229,054 |
+| 1400 | `turnip_v26.2.0_b6` | 2 | `WN-Turnip-1.02-p.tzst` — WinNative 1.02 p | `7909d78d…` | 2,481,717 |
+| 1401 | `turnip_v26.2.0_b7` | 2 | `WN-Turnip-1.04-p_Axxx.tzst` — WinNative 1.04 p Axxx | `864b2ed4…` | 2,501,333 |
+| 1402 | `turnip_v26.2.0_b8` | 2 | `Turnip_Gen8_V33.tzst` — SMXZ Gen8 V33 | `66d9124a…` | 2,483,130 |
+| 1403 | `turnip_v26.2.0_b9` | 2 | `Turnip-26.2.0-gamesir.tzst` — GameSir variant | `948c4851…` | 2,060,336 |
+| 1404 | `Turnip_v26.3.0-R1-Oneui` | 2 | One UI variant, sibling of id 1397 | `9f0fac7b…` | 2,500,073 |
+| 1405 | `dxvk-v3.0-1-async` | 3 | DXVK 3.0-1 async, D3D8/9/10/11 | `806363a7…` | 17,700,942 |
+| 1406 | `vkd3d-3.0.1-arm64ec` | 4 | VKD3D-Proton 3.0.1 ARM64EC | `96bc2806…` | 3,993,549 |
+
+🔑 **Upstream's `fileName` field is what identifies these** — the `turnip_v26.2.0_bN` names are opaque,
+but the asset names reveal each is upstream's own packaging of a driver family we already serve under a
+more descriptive name (`MTR_WN_Turnip_v1.02_Axxx_p` id 1354, `SMXZ_Turnip_Gen8_V32` id 1360,
+`Vauzi-Turnip-710-720-722-v2.6` id 1355, `DXVK-3.0-1-gplasync` id 1372,
+`vkd3d-proton-arm64ec-3.0.1-110e8bd4` id 1352). **All md5s differ from ours** — different packaging of
+the same driver family, not byte-identical duplicates. And we already mirror `turnip_v26.2.0_b2`–`b5`
+at ids 1363-1366, so b6-b9 continue an existing series.
+
+### ⚠️ Picker-order side effect (user-visible, not a bug)
+
+`PICKER_NEWEST_FIRST_TYPES = {2}` (`src/registry/registry.ts`) sorts GPU drivers by **id descending**,
+so the 6 new type-2 entries take the top 6 slots of the driver picker:
+`Turnip_v26.3.0-R1-Oneui, turnip_v26.2.0_b9, b8, b7, b6, Turnip-v2.6` — pushing `Turnip_v26.3.0-R1`
+to #7 and our SMXZ/WN builds below it. Four of those six are 26.2.0-era or older repackagings, so the
+top of the list no longer reads newest-first by actual driver version.
+
+Ids were sequenced deliberately so the block is internally correct (26.3.0 One UI highest, Vauzi 2.6
+lowest), but the block as a whole still sits above older ids. Chronological placement was not possible:
+**ids 1340-1398 are fully allocated, zero gaps.** If the ordering matters, the fix is the
+config (`PICKER_NEWEST_FIRST_TYPES` / the sort in `src/generators/manifest-generator.ts`), not
+per-entry id hacks.
+
+Catalog-only: Pages-only, **no Worker deploy** — none of the 8 appear in `UPSTREAM_YML_OVERRIDES` or
+`UPSTREAM_STATUS1` (the recommended set names `Turnip_v26.3.0-R1`, not the One UI sibling).
+
+### Audit "missing" bucket now closed
+
+17 rows → 7 game-patch ymls (ids 1390-1396), `Turnip_v26.3.0-R1` + `vkd3d-3.0.1-Gamesir` (1397/1398),
+these 8 (1399-1406), and 1 permanent skip: **`arm64ec-3.0.1-3dfc6f07`** — a type-13 row present only
+in upstream's legacy dump with empty md5/size/fileName and no download URL. Nothing to mirror; it is
+upstream junk data.
+
+### Re-audit after all four slices — buckets closed
+
+Re-ran the diff against both upstream dumps. `scripts/xmldiff.py` is now checked into the repo (it
+only existed in a scratch dir) with a header documenting every expected/permanent row so future runs
+are interpretable.
+
+| bucket | before | vs legacy dump | vs v6 dump |
+|---|---|---|---|
+| missing | 17 | **1** | **0** |
+| out of date | 11 | **3** | 3 |
+| same version, different payload | 1 | 8 | 8 |
+| metadata drift | 21 | 14 | 303 |
+| ours only | 0 | 0 | 1 |
+
+Everything remaining is expected and accounted for:
+- **1 missing** = `arm64ec-3.0.1-3dfc6f07`, upstream's type-13 junk row (no payload).
+- **3 out of date** = the three documented rejections: `xact_x64` (upstream only repointed Microsoft →
+  their mirror), `dxvk-3.0` (their packaging vs our own build), `wuchang` (name collision, both exist).
+- **8 payload-changed** = 7 **by design** — the rehosted `.yml` components (witcher32, dmc52,
+  bannerlord2, sf62, tloul, tloull1, K-Lite) whose md5 necessarily differs because we rewrote the
+  `url:` line — plus **`id Software`**, the one genuinely open item: upstream replaced its payload
+  in place under the same version, 41,192,642 b → 212,967 b (md5 `565796c1…`). Never examined; a
+  200× shrink under an unchanged version number deserves a look before adopting.
+- **14 metadata drift** (legacy) = the 13 rejected `depInfo` rows + `dxvk-v2.4.1-async`'s status flag —
+  all fields this build never emits.
+- **303 metadata drift** (v6) = that dump carries `fileType=4` universally vs `0` in our source XML;
+  the worker forces 4 on `/v6/` regardless. Pure noise.
+- **1 ours only** (v6) = `steam_9866233`, the 5.x Steam client; `/v6/` uses `steam_client_0403`.
+
+## 2026-07-29 — `id Software`: FALSE ALARM (audit id-collision bug), and the audit tool now guards against it
+
+The one row flagged as needing investigation — upstream apparently replacing `id Software`'s payload in
+place, 41,192,642 b → 212,967 b under the same version — **was not real.**
+
+- **We already serve upstream's exact current payload.** Our `id Software` is custom **id 1106**, md5
+  `565796c13769026a2d1b12a777293f9e`, 212,967 b, type 5 — byte-identical to upstream's entry (their id
+  390). Verified live on 5.x and `/v6/`, and the asset re-downloaded from its catalog URL with matching
+  md5 and size.
+- **The payload is correct and complete**, not a stub: it extracts to
+  `drive_c/users/steamuser/Saved Games/id Software/DOOM/base/` containing `DOOMConfig.cfg` (12,610 b),
+  `DOOMConfig.local`, and `savegame.user/76561197960267366/PROFILE/profile.bin` (210,008 b). A DOOM 2016
+  config + profile overlay — 213 KB is exactly the right size, and the `drive_c/...` layout is exactly
+  what type 5 expects.
+- **Where the 41 MB came from:** the audit falls back to matching by id when the name lookup misses.
+  Upstream's id 390 is `id Software` (type 5); **OUR xml id 390 is `steam_9866232`** (type 7, a
+  41,192,642 b Steam client). Ids drifted between the upstream snapshot our XML was localised from and
+  upstream's current catalog, so the tool compared a Steam client against a DOOM save overlay.
+
+**Tool fixed:** `scripts/xmldiff.py` id-based lookups now require the names to match too; rejected
+pairings are reported in a new section **"4b. ID COLLISIONS — same id, different component (ignored,
+NOT drift)"** instead of being silently mis-bucketed.
+
+### Audit fully clean — every row now explained
+
+`SUMMARY: 1 missing | 3 outdated | 7 payload-changed | 14 metadata drift | 0 ours-only` + 1 id collision.
+
+- 1 missing = `arm64ec-3.0.1-3dfc6f07` upstream junk row (no payload)
+- 3 outdated = the documented deliberate rejections (`xact_x64`, `dxvk-3.0`, `wuchang`)
+- **7 payload-changed = 100% by design** — the rehosted `.yml` components whose md5 must differ because
+  we rewrote their `url:` line (witcher32, dmc52, bannerlord2, sf62, tloul, tloull1, K-Lite)
+- 14 metadata drift = the 13 rejected `depInfo` rows + one status flag, none of which this build emits
+- 1 id collision = the 390 case above
+
+Nothing actionable is left in the audit.
+
+## 2026-07-29 — `Turnip_v26.3.0-R1` as the new v6 default: no device test owed
+
+The one caveat left on the `UPSTREAM_STATUS1` refresh is withdrawn. **The user confirmed they have
+already been running Turnip v26.3.0-R1 on device across other sessions**, so the driver now recommended
+for new 6.0 containers is proven in practice rather than unverified.
+
+Only the *packaging* is new to the catalog: id 1397 is upstream's own tzst, while our build of the same
+Mesa Turnip 26.3.0 R1 driver ships as `SMXZ_Turnip_v26.3.0_R1` / `_OneUI` (ids 1380/1381).
+
+**⇒ The upstream-audit sweep of 2026-07-29 is closed with no open items:** 7 game-patch ymls + their
+exes rehosted (1390-1396), 8 outdated entries synced incl. K-Lite 1.0.8, 3 rejected with cause, the 21
+metadata drifts shown to be unserved fields, all 10 remaining missing binaries mirrored (1397-1406), the
+`id Software` row proven a false alarm, and `scripts/xmldiff.py` checked in and hardened against the
+id-collision bug that produced it.

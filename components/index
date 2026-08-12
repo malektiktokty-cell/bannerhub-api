@@ -4,28 +4,28 @@
   "data": {
     "categories": [
       {
-        "count": 38,
+        "count": 40,
         "display_name": "Box64 Emulators",
         "manifest_url": "/components/box64_manifest",
         "name": "box64",
         "type": 1
       },
       {
-        "count": 292,
+        "count": 307,
         "display_name": "GPU Drivers",
         "manifest_url": "/components/drivers_manifest",
         "name": "drivers",
         "type": 2
       },
       {
-        "count": 51,
+        "count": 62,
         "display_name": "DXVK Layers",
         "manifest_url": "/components/dxvk_manifest",
         "name": "dxvk",
         "type": 3
       },
       {
-        "count": 9,
+        "count": 11,
         "display_name": "VKD3D Proton",
         "manifest_url": "/components/vkd3d_manifest",
         "name": "vkd3d",
@@ -39,7 +39,7 @@
         "type": 5
       },
       {
-        "count": 114,
+        "count": 121,
         "display_name": "System Libraries",
         "manifest_url": "/components/libraries_manifest",
         "name": "libraries",
@@ -60,6 +60,6 @@
         "type": 8
       }
     ],
-    "total_components": 577
+    "total_components": 614
   }
 }
