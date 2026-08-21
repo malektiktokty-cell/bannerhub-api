@@ -1,0 +1,28 @@
+import OpenAI from "openai";
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});export BOT_TOKEN="8943528429"
+"AAEyV8g1MAA6cO_MUCN-27TwXSxkutQXtes"
+
+const response = await openai.responses.create({
+  model: "gpt-5.5",
+  input: [],
+  text: {
+    "format": {
+      "type": "text"
+    },
+    "verbosity": "medium"
+  },
+  reasoning: {
+    "effort": "medium",
+    "mode": "standard",
+    "summary": "auto"
+  },
+  tools: [],
+  store: true,
+  include: [
+    "reasoning.encrypted_content",
+    "web_search_call.action.sources"
+  ]
+});

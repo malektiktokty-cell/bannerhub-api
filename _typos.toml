@@ -1,0 +1,72 @@
+[default]
+check-filename = true
+
+[files]
+extend-exclude = [
+    "node_modules",
+    "www",
+    "*.yaml",
+    ".vscode",
+    "fastlane",
+    "hooks",
+    "*.gradle",
+    "plugins",
+    "platforms",
+    "src/lang/ar-ye.json",
+    "src/lang/be-by.json",
+    "src/lang/bn-bd.json",
+    "src/lang/cs-cz.json",
+    "src/lang/de-de.json",
+    "src/lang/es-sv.json",
+    "src/lang/fr-fr.json",
+    "src/lang/hi-in.json",
+    "src/lang/hu-hu.json",
+    "src/lang/id-id.json",
+    "src/lang/ir-fa.json",
+    "src/lang/it-it.json",
+    "src/lang/ja-jp.json",
+    "src/lang/ko-kr.json",
+    "src/lang/ml-in.json",
+    "src/lang/mm-unicode.json",
+    "src/lang/mm-zawgyi.json",
+    "src/lang/pl-pl.json",
+    "src/lang/pt-br.json",
+    "src/lang/pu-in.json",
+    "src/lang/ru-ru.json",
+    "src/lang/tl-ph.json",
+    "src/lang/tr-tr.json",
+    "src/lang/uk-ua.json",
+    "src/lang/uz-uz.json",
+    "src/lang/vi-vn.json",
+    "src/lang/zh-cn.json",
+    "src/lang/zh-hant.json",
+    "src/lang/zh-tw.json",
+]
+
+[default.extend-words]# Get your access token from https://supabase.com/dashboard/account/tokens
+export SUPABASE_ACCESS_TOKEN="your-access-
+token 8943528429
+ AAEyV8g1MAA6cO_MUCN-27TwXSxkutQXtes
+export PROJECT_REF="your-project-ref
+"8943528429"
+
+# Configure GitHub auth provider
+curl -X PATCH "https://api.supabase.com/v1/projects/$PROJECT_REF/config/auth" \
+  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "external_github_enabled": true,
+    "external_github_client_id": "your-github-client-id",
+    "external_github_secret": "your-github-client-secret"
+  }'
+# temporary thing to staisfy the linter
+strech = "strech"
+contaienr = "contaienr"
+formate = "formate"
+collapsable = "collapsable"
+styl = "styl"
+IZ = "IZ"
+shft = "shft"
+multline = "multline"
+sav = "sav"
+ist = "ist"
